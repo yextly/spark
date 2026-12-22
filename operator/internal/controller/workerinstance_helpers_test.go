@@ -272,14 +272,34 @@ func drainEvents(recorder *record.FakeRecorder) []string {
 }
 
 // faultyClient fails the Nth write after performing it, which models a crash between the write and what follows.
-// It can also fail the deletion of one named object once, before performing it.
+// It can also fail one deletion or read of a named object, or one list of Secrets, before performing it.
 type faultyClient struct {
 	client.Client
 
 	failAfterWrite int
 	writes         int
 
-	failDeleteOnce string
+	failDeleteOnce     string
+	failGetOnce        string
+	failSecretListOnce bool
+}
+
+func (f *faultyClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if f.failGetOnce != "" && key.Name == f.failGetOnce {
+		f.failGetOnce = ""
+		return fmt.Errorf("injected failure reading %s", key.Name)
+	}
+
+	return f.Client.Get(ctx, key, obj, opts...)
+}
+
+func (f *faultyClient) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	if _, ok := list.(*corev1.SecretList); ok && f.failSecretListOnce {
+		f.failSecretListOnce = false
+		return fmt.Errorf("injected failure listing the secrets")
+	}
+
+	return f.Client.List(ctx, list, opts...)
 }
 
 func (f *faultyClient) afterWrite() error {

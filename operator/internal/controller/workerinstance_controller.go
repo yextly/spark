@@ -450,22 +450,25 @@ func (r *WorkerInstanceReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Named("workerinstance").
 		Watches(
 			&batchv1.Job{},
-			handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, o client.Object) []reconcile.Request {
-				job := o.(*batchv1.Job)
-				instanceName, ok := job.Annotations[associatedToAnnotationName]
-				if !ok {
-					return nil
-				}
-				return []reconcile.Request{{
-					NamespacedName: types.NamespacedName{
-						Namespace: job.Namespace,
-						Name:      instanceName,
-					},
-				}}
-			}),
+			handler.EnqueueRequestsFromMapFunc(requestsForJob),
 			builder.WithPredicates(predicate.ResourceVersionChangedPredicate{}),
 		).
 		Complete(r)
+}
+
+// Maps a Job to the instance that created it; other Jobs are ignored
+func requestsForJob(_ context.Context, job client.Object) []reconcile.Request {
+	instanceName, ok := job.GetAnnotations()[associatedToAnnotationName]
+	if !ok {
+		return nil
+	}
+
+	return []reconcile.Request{{
+		NamespacedName: types.NamespacedName{
+			Namespace: job.GetNamespace(),
+			Name:      instanceName,
+		},
+	}}
 }
 
 func effectiveWorkerId(instance *computev1alpha1.WorkerInstance) string {
