@@ -180,6 +180,38 @@ var _ = Describe("WorkerInstance secret workflow", func() {
 			expectNothingCreated()
 		})
 
+		DescribeTable("rejects different names sharing a copy name",
+			func(first string, second string) {
+				createInstance(ctx, namespace, "i1", "template1", "",
+					embed(opaqueSecret(first, map[string]string{"k": "a"}), opaqueSecret(second, map[string]string{"k": "b"})))
+				r, _ := newTestReconciler(k8sClient)
+
+				// The second reconcile proves that a retry does not reuse the first copy
+				for range 2 {
+					_, err := reconcileInstance(ctx, r, namespace, "i1")
+					Expect(err).ToNot(HaveOccurred())
+				}
+
+				expectFailed("i1", "SecretSpecInvalid",
+					fmt.Sprintf("secrets[1] (%s): conflicts with secrets[0] (%s)", second, first))
+				expectNothingCreated()
+			},
+			Entry("dot first", "a.b", "a-b"),
+			Entry("dash first", "a-b", "a.b"),
+		)
+
+		It("accepts dotted names with distinct copy names", func() {
+			createInstance(ctx, namespace, "i1", "template1", "",
+				embed(opaqueSecret("a.b", map[string]string{"k": "a"}), opaqueSecret("a.c", map[string]string{"k": "b"})))
+			r, _ := newTestReconciler(k8sClient)
+
+			_, err := reconcileInstance(ctx, r, namespace, "i1")
+			Expect(err).ToNot(HaveOccurred())
+
+			Expect(getInstance(ctx, namespace, "i1").Status.ProvisioningState).To(Equal(computev1alpha1.WorkerProvisioningRunning))
+			Expect(listSecrets(ctx, namespace)).To(HaveLen(2))
+		})
+
 		It("stays Creating and retries while the template is missing", func() {
 			createInstance(ctx, namespace, "i1", "missing", "", nil)
 			r, _ := newTestReconciler(k8sClient)

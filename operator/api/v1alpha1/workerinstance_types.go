@@ -67,9 +67,9 @@ type WorkerInstanceSpec struct {
 	TTLSecondsAfterFinished *int32 `json:"ttlSecondsAfterFinished,omitempty"`
 
 	// List of secrets belonging to the pod, embedded as full v1 Secret objects.
-	// Each entry needs a DNS-1123 metadata.name, unique in the list; apiVersion and kind, when
-	// present, must be v1 and Secret; type, data and stringData are copied, other metadata is
-	// discarded. The operator creates one immutable copy per entry and rewrites the template's
+	// Each entry needs a DNS-1123 metadata.name, unique in the list even when '.' is read as '-';
+	// apiVersion and kind, when present, must be v1 and Secret; type, data and stringData are
+	// copied, other metadata is discarded. The operator creates one immutable copy per entry and rewrites the template's
 	// references to it in volumes[].secret, volumes[].projected.sources[].secret, and
 	// envFrom[].secretRef / env[].valueFrom.secretKeyRef of containers and initContainers.
 	// An embedded name used by imagePullSecrets or a CSI nodePublishSecretRef fails the instance.
