@@ -9,3 +9,18 @@ updates:
     directory: "/" # Location of package manifests
     schedule:
       interval: "weekly"
+  - package-ecosystem: "gomod"
+    directory: "/operator"
+    schedule:
+      interval: "weekly"
+    groups:
+      kubernetes: # These only work at matching versions
+        patterns:
+          - "k8s.io/*"
+          - "sigs.k8s.io/controller-runtime"
+  - package-ecosystem: "docker"
+    directories:
+      - "/operator"
+      - "/env/build"
+    schedule:
+      interval: "weekly"

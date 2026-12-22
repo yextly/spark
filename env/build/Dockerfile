@@ -1,4 +1,4 @@
-FROM golang:1.26.1
+FROM golang:1.26.12
 
 ARG OPERATOR_SDK_VERSION=v1.42.2
 

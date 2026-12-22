@@ -37,6 +37,8 @@ linters:
           - lll
         path: internal/*
       - linters:
+          - goconst
+          - prealloc
           - unparam
         path: _test\.go$
     paths:
