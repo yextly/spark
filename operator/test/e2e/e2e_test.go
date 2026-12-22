@@ -279,7 +279,8 @@ var _ = Describe("Manager", Ordered, func() {
 			applySample("compute_v1alpha1_workerinstance.yaml", workerNamespace)
 
 			Eventually(func(g Gomega) {
-				g.Expect(kubectl("get", "pods", "-n", workerNamespace, "-o", "jsonpath={.items[*].status.phase}")).To(Equal("Running"))
+				g.Expect(kubectl("get", "pods", "-n", workerNamespace, "-o", "jsonpath={.items[*].status.phase}")).
+					To(Equal("Running"))
 			}).Should(Succeed())
 
 			kubectl("delete", "workerinstance", "workerinstance-sample", "-n", workerNamespace, "--timeout=2m")
