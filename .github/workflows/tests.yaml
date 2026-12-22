@@ -11,10 +11,6 @@ on:
 permissions:
   contents: read
 
-env:
-  # The committed vendor directory is incomplete
-  GOFLAGS: -mod=mod
-
 jobs:
   test:
     runs-on: ubuntu-latest
