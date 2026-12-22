@@ -443,7 +443,8 @@ func (r *WorkerInstanceReconciler) getTemplate(logger *logr.Logger, ctx context.
 
 // SetupWithManager sets up the controller with the Manager.
 func (r *WorkerInstanceReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	r.EventRecorder = mgr.GetEventRecorderFor("spark operator")
+	// The replacement writes to the events.k8s.io API, which the operator role does not grant
+	r.EventRecorder = mgr.GetEventRecorderFor("spark operator") //nolint:staticcheck
 
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&computev1alpha1.WorkerInstance{}).

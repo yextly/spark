@@ -25,12 +25,11 @@ import (
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
-	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/record"
-	"k8s.io/utils/pointer"
+	"k8s.io/utils/ptr"
 
 	computev1alpha1 "spark/api/v1alpha1"
 
@@ -136,7 +135,7 @@ var _ = Describe("WorkerInstance Controller", func() {
 					Spec: computev1alpha1.WorkerInstanceSpec{
 						TemplateName: templateName,
 						WorkerId:     "abc-def!123",
-						Secrets:      []runtime.RawExtension{runtime.RawExtension{Raw: raw}},
+						Secrets:      []runtime.RawExtension{{Raw: raw}},
 					},
 				}
 				Expect(k8sClient.Create(ctx, resource)).To(Succeed())
@@ -196,7 +195,7 @@ var _ = Describe("WorkerInstance Controller", func() {
 				Expect(job.ObjectMeta.Name).To(Equal("spark-abc-def123-c0a7f49bbc"))
 				Expect(job.ObjectMeta.Namespace).To(Equal(namespace))
 
-				Expect(job.Spec.Template.Spec.RestartPolicy).To(Equal(v1.RestartPolicyNever))
+				Expect(job.Spec.Template.Spec.RestartPolicy).To(Equal(corev1.RestartPolicyNever))
 				Expect(job.ObjectMeta.Annotations).To(HaveKeyWithValue(associatedToAnnotationName, instanceName))
 
 				podSpec := job.Spec.Template.Spec
@@ -208,7 +207,7 @@ var _ = Describe("WorkerInstance Controller", func() {
 						VolumeSource: corev1.VolumeSource{
 							Secret: &corev1.SecretVolumeSource{
 								SecretName:  "spark-abc-def123-secret1-56e21f765a",
-								DefaultMode: pointer.Int32(420),
+								DefaultMode: ptr.To[int32](420),
 							},
 						},
 					},
@@ -223,7 +222,7 @@ var _ = Describe("WorkerInstance Controller", func() {
 					},
 				))
 
-				secret := &v1.Secret{}
+				secret := &corev1.Secret{}
 				Expect(
 					k8sClient.Get(ctx, types.NamespacedName{
 						Name:      "spark-abc-def123-secret1-56e21f765a",

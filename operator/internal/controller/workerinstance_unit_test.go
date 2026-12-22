@@ -112,11 +112,11 @@ var _ = Describe("WorkerInstance helpers", func() {
 			func(secret corev1.Secret, expected string) {
 				err := validateSecretEntry(3, &secret)
 				if expected == "" {
-					Expect(err).To(BeNil())
+					Expect(err).ToNot(HaveOccurred())
 					return
 				}
 
-				Expect(err).ToNot(BeNil())
+				Expect(err).To(HaveOccurred())
 				Expect(err.reason).To(Equal("SecretSpecInvalid"))
 				Expect(err.message).To(HavePrefix("secrets[3]"))
 				Expect(err.message).To(ContainSubstring(expected))
@@ -137,7 +137,7 @@ var _ = Describe("WorkerInstance helpers", func() {
 			for _, raw := range []string{`["a","b"]`, `"text"`, `{"metadata":"x"}`, `{"metadata":{"name":"s"},"data":{"k":"%%%not-base64"}}`} {
 				_, err := decodeSecret(0, runtime.RawExtension{Raw: []byte(raw)})
 
-				Expect(err).ToNot(BeNil(), raw)
+				Expect(err).To(HaveOccurred(), raw)
 				Expect(err.message).To(Equal("secrets[0]: not a valid Secret object"))
 			}
 		})
@@ -145,7 +145,7 @@ var _ = Describe("WorkerInstance helpers", func() {
 		It("treats null as a Secret without a name", func() {
 			_, err := decodeSecret(1, runtime.RawExtension{Raw: []byte(`null`)})
 
-			Expect(err).ToNot(BeNil())
+			Expect(err).To(HaveOccurred())
 			Expect(err.message).To(ContainSubstring("metadata.name is required"))
 		})
 	})
@@ -256,7 +256,7 @@ var _ = Describe("WorkerInstance helpers", func() {
 
 		It("uses the instance name when workerId is empty", func() {
 			request, err := validateRequest(template(podSpecWithSecretVolumes()), instance())
-			Expect(err).To(BeNil())
+			Expect(err).ToNot(HaveOccurred())
 			Expect(request.jobName).To(Equal(expectedJobName("i")))
 		})
 
@@ -265,7 +265,7 @@ var _ = Describe("WorkerInstance helpers", func() {
 			t.Spec.JobTemplate.Raw = []byte(`{"spec":"x"}`)
 
 			_, err := validateRequest(t, instance())
-			Expect(err).ToNot(BeNil())
+			Expect(err).To(HaveOccurred())
 			Expect(err.reason).To(Equal("JobSpecInvalid"))
 			Expect(err.onTemplate).To(BeTrue())
 		})
@@ -275,7 +275,7 @@ var _ = Describe("WorkerInstance helpers", func() {
 				template(podSpecWithSecretVolumes("secret1", "shared-b", "shared-a")),
 				instance(opaqueSecret("secret1", nil), opaqueSecret("extra", nil)),
 			)
-			Expect(err).To(BeNil())
+			Expect(err).ToNot(HaveOccurred())
 			Expect(request.unreferenced).To(Equal([]string{"extra"}))
 			Expect(request.namespaceResolved).To(Equal([]string{"shared-a", "shared-b"}))
 		})
@@ -285,7 +285,7 @@ var _ = Describe("WorkerInstance helpers", func() {
 			spec.ImagePullSecrets = []corev1.LocalObjectReference{{Name: "regcred"}}
 
 			_, err := validateRequest(template(spec), instance(opaqueSecret("secret1", nil)))
-			Expect(err).To(BeNil())
+			Expect(err).ToNot(HaveOccurred())
 		})
 	})
 
