@@ -289,6 +289,21 @@ var _ = Describe("WorkerInstance helpers", func() {
 		})
 	})
 
+	Describe("isQuotaExceeded", func() {
+		resource := schema.GroupResource{Group: "batch", Resource: "jobs"}
+
+		DescribeTable("recognizes only quota rejections",
+			func(err error, expected bool) {
+				Expect(isQuotaExceeded(err)).To(Equal(expected))
+			},
+			Entry("nil", nil, false),
+			Entry("exceeded", errors.NewForbidden(resource, "j", fmt.Errorf("exceeded quota: q, requested: pods=1")), true),
+			Entry("not computed yet", errors.NewForbidden(resource, "j", fmt.Errorf("status unknown for quota: q, resources: pods")), true),
+			Entry("rbac", errors.NewForbidden(resource, "j", fmt.Errorf("rbac")), false),
+			Entry("same text, other error", fmt.Errorf("exceeded quota: q"), false),
+		)
+	})
+
 	Describe("isPersistentError", func() {
 		resource := schema.GroupResource{Resource: "jobs"}
 		kind := schema.GroupKind{Kind: "Job"}
