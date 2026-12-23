@@ -177,6 +177,26 @@ var _ = Describe("WorkerInstance under a namespace quota", func() {
 		Expect(listSecrets(ctx, namespace)).To(BeEmpty())
 	})
 
+	It("stops reporting the quota when another instance takes the copy name", func() {
+		setQuota(ctx, namespace, secrets, "0")
+		r, _ := newTestReconciler(k8sClient)
+		expectWaiting(r)
+
+		setQuota(ctx, namespace, secrets, "1")
+		Expect(k8sClient.Create(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+			Name:        expectedCopyName("w1", "secret1"),
+			Namespace:   namespace,
+			Annotations: map[string]string{associatedToAnnotationName: "b"},
+		}})).To(Succeed())
+
+		_, err := reconcileInstance(ctx, r, namespace, "a")
+		Expect(err).ToNot(HaveOccurred())
+
+		conditions := getInstance(ctx, namespace, "a").Status.Conditions
+		Expect(meta.IsStatusConditionTrue(conditions, blockedConditionType)).To(BeTrue())
+		Expect(meta.IsStatusConditionFalse(conditions, quotaExceededConditionType)).To(BeTrue())
+	})
+
 	It("still fails permanently on another Forbidden error", func() {
 		r, _ := newTestReconciler(&forbiddenJobClient{Client: k8sClient})
 
