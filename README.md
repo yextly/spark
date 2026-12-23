@@ -149,7 +149,7 @@ spec:
     - apiVersion: v1            # optional; if present must be "v1"
       kind: Secret              # optional; if present must be "Secret"
       metadata:
-        name: secret1           # required, DNS-1123 subdomain, unique in this list
+        name: secret1           # required, DNS-1123 subdomain, unique in this list ('.' equals '-')
       type: Opaque              # optional; copied
       data:                     # data and/or stringData; copied
         key1: dmFsdWUx
@@ -174,7 +174,7 @@ The following cases are checked when the instance is created:
 
 | Case | Outcome |
 |---|---|
-| Invalid entry (not a Secret object, no or invalid name, duplicated name, wrong `apiVersion`/`kind`) | `Failed`, nothing created |
+| Invalid entry (not a Secret object, no or invalid name, duplicated name, names differing only by `.` and `-`, wrong `apiVersion`/`kind`) | `Failed`, nothing created |
 | `workerId` without any letter or digit | `Failed`, nothing created |
 | Embedded name used by `imagePullSecrets` or a CSI `nodePublishSecretRef` (not rewritten) | `Failed`, nothing created |
 | Embedded Secret that the template never references | Warning in the `SecretReferences` condition |

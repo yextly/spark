@@ -584,6 +584,8 @@ func validateRequest(template *computev1alpha1.WorkerTemplate, instance *compute
 		copyNames: make(map[string]string, len(instance.Spec.Secrets)),
 	}
 
+	entryByCopyName := make(map[string]int, len(instance.Spec.Secrets))
+
 	for i, item := range instance.Spec.Secrets {
 		secret, reqErr := decodeSecret(i, item)
 		if reqErr != nil {
@@ -600,6 +602,16 @@ func validateRequest(template *computev1alpha1.WorkerTemplate, instance *compute
 		// Cannot fail: the name is not empty
 		copyName, _, _ := sanitizeWorkerId(fullWorkerId + "-" + secret.Name)
 
+		// Different valid names can share a copy name, because '.' and '-' are the same character in it
+		if other, ok := entryByCopyName[copyName]; ok {
+			return nil, &requestError{
+				reason: "SecretSpecInvalid",
+				message: fmt.Sprintf("secrets[%d] (%s): conflicts with secrets[%d] (%s): both map to the same copy name",
+					i, secret.Name, other, request.secrets[other].Name),
+			}
+		}
+
+		entryByCopyName[copyName] = i
 		request.copyNames[secret.Name] = copyName
 		request.secrets = append(request.secrets, *secret)
 	}
