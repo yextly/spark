@@ -67,12 +67,14 @@ const (
 
 	blockedConditionType          = "Blocked"
 	secretReferencesConditionType = "SecretReferences"
+	quotaExceededConditionType    = "QuotaExceeded"
 
 	jobSpecInvalidReason    = "JobSpecInvalid"
 	secretSpecInvalidReason = "SecretSpecInvalid"
 
 	// A blocked instance is not woken up by the watches (Job events map to the owning instance), so it polls.
 	blockedRequeueInterval     = 30 * time.Second
+	quotaRequeueInterval       = 30 * time.Second
 	jobDeletionRequeueInterval = 5 * time.Second
 )
 
@@ -203,6 +205,10 @@ func (r *WorkerInstanceReconciler) reconcileCreate(ctx context.Context, logger *
 	}
 
 	if err := r.createSecrets(ctx, logger, instance, request, claim.ownedCopies); err != nil {
+		if isQuotaExceeded(err) {
+			return r.waitForQuota(ctx, logger, instance, err)
+		}
+
 		if isPersistentError(err) {
 			return r.fail(ctx, logger, instance, template, &requestError{
 				reason:  "SecretCreationFailed",
@@ -215,6 +221,10 @@ func (r *WorkerInstanceReconciler) reconcileCreate(ctx context.Context, logger *
 
 	job, err := r.createJob(ctx, logger, instance, request)
 	if err != nil {
+		if isQuotaExceeded(err) {
+			return r.waitForQuota(ctx, logger, instance, err)
+		}
+
 		if isPersistentError(err) {
 			// The copies are kept for inspection; the deletion path removes them
 			return r.fail(ctx, logger, instance, template, &requestError{
@@ -233,6 +243,7 @@ func (r *WorkerInstanceReconciler) reconcileCreate(ctx context.Context, logger *
 
 func (r *WorkerInstanceReconciler) markRunning(ctx context.Context, logger *logr.Logger, instance *computev1alpha1.WorkerInstance, jobName string) (ctrl.Result, error) {
 	instance.Status.JobName = jobName
+	clearQuotaExceeded(instance)
 
 	if err := r.setStatus(ctx, instance, computev1alpha1.WorkerProvisioningRunning, "JobCreation", "Schedule associated job"); err != nil {
 		logger.Error(err, "Failed to update the status")
@@ -258,6 +269,8 @@ func (r *WorkerInstanceReconciler) fail(ctx context.Context, logger *logr.Logger
 	if reqErr.onTemplate && template != nil {
 		r.EventRecorder.Event(template, corev1.EventTypeWarning, reqErr.reason, reqErr.message)
 	}
+
+	clearQuotaExceeded(instance)
 
 	if err := r.setStatus(ctx, instance, computev1alpha1.WorkerProvisioningFailed, reqErr.reason, reqErr.message); err != nil {
 		logger.Error(err, "Failed to update the status")
@@ -292,6 +305,46 @@ func (r *WorkerInstanceReconciler) block(ctx context.Context, logger *logr.Logge
 	}
 
 	return ctrl.Result{RequeueAfter: blockedRequeueInterval}, nil
+}
+
+// Waits until the namespace quota admits the Job and the Secret copies; the copies already created are kept and reused
+func (r *WorkerInstanceReconciler) waitForQuota(ctx context.Context, logger *logr.Logger, instance *computev1alpha1.WorkerInstance, quotaErr error) (ctrl.Result, error) {
+	logger.Info("The namespace quota is exceeded", "error", quotaErr.Error())
+
+	// The message carries the current usage, so a changed message alone is not worth another event
+	alreadyWaiting := meta.IsStatusConditionTrue(instance.Status.Conditions, quotaExceededConditionType)
+
+	meta.SetStatusCondition(&instance.Status.Conditions, metav1.Condition{
+		Type:    quotaExceededConditionType,
+		Status:  metav1.ConditionTrue,
+		Reason:  "QuotaExceeded",
+		Message: quotaErr.Error(),
+	})
+
+	if err := r.Status().Update(ctx, instance); err != nil {
+		logger.Error(err, "Failed to update the status")
+
+		return ctrl.Result{}, err
+	}
+
+	if !alreadyWaiting {
+		r.EventRecorder.Event(instance, corev1.EventTypeWarning, "QuotaExceeded", quotaErr.Error())
+	}
+
+	return ctrl.Result{RequeueAfter: quotaRequeueInterval}, nil
+}
+
+func clearQuotaExceeded(instance *computev1alpha1.WorkerInstance) {
+	if !meta.IsStatusConditionTrue(instance.Status.Conditions, quotaExceededConditionType) {
+		return
+	}
+
+	meta.SetStatusCondition(&instance.Status.Conditions, metav1.Condition{
+		Type:    quotaExceededConditionType,
+		Status:  metav1.ConditionFalse,
+		Reason:  "NotWaitingForQuota",
+		Message: "The instance no longer waits for the namespace quota",
+	})
 }
 
 func (r *WorkerInstanceReconciler) reconcileDelete(ctx context.Context, logger *logr.Logger, instance *computev1alpha1.WorkerInstance) (ctrl.Result, error) {
@@ -1003,6 +1056,18 @@ func remapSecret(secrets []computev1alpha1.SecretMapping, name string) string {
 
 func naivelyValidateJob(spec *batchv1.JobTemplateSpec) bool {
 	return len(spec.Spec.Template.Spec.Containers) > 0
+}
+
+// isQuotaExceeded tells a quota rejection, which passes once quota frees up, from the other Forbidden errors.
+// The API server gives it no reason or cause of its own, so only the message identifies it.
+func isQuotaExceeded(err error) bool {
+	if !errors.IsForbidden(err) {
+		return false
+	}
+
+	message := err.Error()
+
+	return strings.Contains(message, "exceeded quota:") || strings.Contains(message, "status unknown for quota:")
 }
 
 // isPersistentError returns true if the error indicates the request
