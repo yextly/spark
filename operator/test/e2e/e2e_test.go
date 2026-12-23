@@ -262,7 +262,7 @@ var _ = Describe("Manager", Ordered, func() {
 
 			By("waiting for the finished worker to remove itself")
 			Eventually(func(g Gomega) {
-				g.Expect(kubectl("get", "events", "-n", workerNamespace, "-o", "jsonpath={.items[*].reason}")).
+				g.Expect(kubectl(g, "get", "events", "-n", workerNamespace, "-o", "jsonpath={.items[*].reason}")).
 					To(And(ContainSubstring("WorkerReady"), ContainSubstring("Completed")))
 				expectNoWorkerResources(g, workerNamespace)
 			}).Should(Succeed())
@@ -274,16 +274,16 @@ var _ = Describe("Manager", Ordered, func() {
 			applySample("compute_v1alpha1_workertemplate.yaml", workerNamespace)
 
 			By("replacing the sample command with one that keeps running")
-			kubectl("patch", "workertemplate", "workertemplate-sample", "-n", workerNamespace, "--type=json", "-p",
+			kubectl(Default, "patch", "workertemplate", "workertemplate-sample", "-n", workerNamespace, "--type=json", "-p",
 				`[{"op":"replace","path":"/spec/jobTemplate/spec/template/spec/containers/0/command","value":["sleep","600"]}]`)
 			applySample("compute_v1alpha1_workerinstance.yaml", workerNamespace)
 
 			Eventually(func(g Gomega) {
-				g.Expect(kubectl("get", "pods", "-n", workerNamespace, "-o", "jsonpath={.items[*].status.phase}")).
+				g.Expect(kubectl(g, "get", "pods", "-n", workerNamespace, "-o", "jsonpath={.items[*].status.phase}")).
 					To(Equal("Running"))
 			}).Should(Succeed())
 
-			kubectl("delete", "workerinstance", "workerinstance-sample", "-n", workerNamespace, "--timeout=2m")
+			kubectl(Default, "delete", "workerinstance", "workerinstance-sample", "-n", workerNamespace, "--timeout=2m")
 			expectNoWorkerResources(Default, workerNamespace)
 		})
 
@@ -291,28 +291,29 @@ var _ = Describe("Manager", Ordered, func() {
 	})
 })
 
-func kubectl(args ...string) string {
+// Inside Eventually, pass its Gomega: a failure of the default one ends the spec instead of being retried
+func kubectl(g Gomega, args ...string) string {
 	GinkgoHelper()
 	output, err := utils.Run(exec.Command("kubectl", args...))
-	Expect(err).NotTo(HaveOccurred())
+	g.Expect(err).NotTo(HaveOccurred())
 
 	return output
 }
 
 func createWorkerNamespace(name string) {
 	GinkgoHelper()
-	kubectl("create", "ns", name)
-	DeferCleanup(func() { kubectl("delete", "ns", name, "--timeout=2m") })
+	kubectl(Default, "create", "ns", name)
+	DeferCleanup(func() { kubectl(Default, "delete", "ns", name, "--timeout=2m") })
 }
 
 func applySample(file string, namespace string) {
 	GinkgoHelper()
-	kubectl("apply", "-n", namespace, "-f", filepath.Join("config", "samples", file))
+	kubectl(Default, "apply", "-n", namespace, "-f", filepath.Join("config", "samples", file))
 }
 
 func expectNoWorkerResources(g Gomega, namespace string) {
 	GinkgoHelper()
-	g.Expect(kubectl("get", "workerinstances,jobs,pods,secrets", "-n", namespace, "-o", "name")).To(BeEmpty())
+	g.Expect(kubectl(g, "get", "workerinstances,jobs,pods,secrets", "-n", namespace, "-o", "name")).To(BeEmpty())
 }
 
 // serviceAccountToken returns a token for the specified service account in the given namespace.
