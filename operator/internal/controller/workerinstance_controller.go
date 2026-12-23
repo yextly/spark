@@ -293,6 +293,7 @@ func (r *WorkerInstanceReconciler) block(ctx context.Context, logger *logr.Logge
 		Reason:  "OwnershipConflict",
 		Message: message,
 	})
+	clearQuotaExceeded(instance)
 
 	if err := r.Status().Update(ctx, instance); err != nil {
 		logger.Error(err, "Failed to update the status")
