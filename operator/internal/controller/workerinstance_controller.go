@@ -17,10 +17,13 @@ limitations under the License.
 package controller
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
 	"sort"
 	"strings"
@@ -204,7 +207,7 @@ func (r *WorkerInstanceReconciler) reconcileCreate(ctx context.Context, logger *
 		return r.markRunning(ctx, logger, instance, claim.adoptedJob.Name)
 	}
 
-	if err := r.createSecrets(ctx, logger, instance, request, claim.ownedCopies); err != nil {
+	if err := r.createSecrets(ctx, logger, instance, request, claim); err != nil {
 		if isQuotaExceeded(err) {
 			return r.waitForQuota(ctx, logger, instance, err)
 		}
@@ -841,6 +844,7 @@ type claimResult struct {
 	blockedBy   string
 	adoptedJob  *batchv1.Job
 	ownedCopies map[string]bool
+	staleCopies []*corev1.Secret
 }
 
 // Checks that neither the Job name nor any copy name is held by another instance
@@ -876,6 +880,12 @@ func (r *WorkerInstanceReconciler) claim(ctx context.Context, instance *computev
 			result.blockedBy = describeOwner(owner, "Secret", copyName)
 			return result, nil
 		}
+
+		// Without a Job nothing uses the copy yet, so one made before the spec changed is replaced
+		if !hasContentOf(existing, &secret) {
+			result.staleCopies = append(result.staleCopies, existing)
+			continue
+		}
 		result.ownedCopies[copyName] = true
 	}
 
@@ -890,16 +900,27 @@ func describeOwner(owner string, kind string, name string) string {
 }
 
 // Creates the missing Secret copies and records every mapping
-func (r *WorkerInstanceReconciler) createSecrets(ctx context.Context, logger *logr.Logger, instance *computev1alpha1.WorkerInstance, request *workerRequest, ownedCopies map[string]bool) error {
+func (r *WorkerInstanceReconciler) createSecrets(ctx context.Context, logger *logr.Logger, instance *computev1alpha1.WorkerInstance, request *workerRequest, claim *claimResult) error {
 	if len(request.secrets) == 0 {
 		return nil
+	}
+
+	for _, stale := range claim.staleCopies {
+		logger.Info("Replacing a secret copy made from an earlier spec", "name", stale.Name, "namespace", stale.Namespace)
+
+		// The UID protects a newer copy when the cache still returns the old one
+		if err := r.Delete(ctx, stale, client.Preconditions{UID: &stale.UID}); client.IgnoreNotFound(err) != nil {
+			logger.Error(err, "Cannot delete the outdated secret", "name", stale.Name)
+
+			return err
+		}
 	}
 
 	for i := range request.secrets {
 		secret := &request.secrets[i]
 		copyName := request.copyNames[secret.Name]
 
-		if ownedCopies[copyName] {
+		if claim.ownedCopies[copyName] {
 			logger.Info("Reusing owned secret", "name", copyName, "namespace", instance.Namespace)
 			continue
 		}
@@ -924,6 +945,18 @@ func (r *WorkerInstanceReconciler) createSecrets(ctx context.Context, logger *lo
 	}
 
 	return nil
+}
+
+// Compares what a copy takes from the embedded Secret, as the API server stores it
+func hasContentOf(secretCopy *corev1.Secret, secret *corev1.Secret) bool {
+	data := make(map[string][]byte, len(secret.Data)+len(secret.StringData))
+	maps.Copy(data, secret.Data)
+	for key, value := range secret.StringData {
+		data[key] = []byte(value)
+	}
+
+	return secretCopy.Type == cmp.Or(secret.Type, corev1.SecretTypeOpaque) &&
+		maps.EqualFunc(secretCopy.Data, data, bytes.Equal)
 }
 
 // Builds a copy from scratch: the caller's metadata is discarded on purpose to avoid attacks

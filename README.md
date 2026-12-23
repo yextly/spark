@@ -184,7 +184,8 @@ Validation failures and warnings are also recorded as events on the `WorkerInsta
 (`kubectl describe workerinstance <name>`). A missing `WorkerTemplate` is retried.
 
 When a `ResourceQuota` of the namespace rejects the `Job` or a copy, the instance waits (condition
-`QuotaExceeded`, state `Creating`, retried every 30 seconds) until quota frees up.
+`QuotaExceeded`, state `Creating`, retried every 30 seconds) until quota frees up. Embedded Secrets edited
+during the wait replace the copies already created.
 
 `Failed` is terminal: fix the request, then delete and recreate the instance. Changes to the
 spec after the `Job` exists are ignored.

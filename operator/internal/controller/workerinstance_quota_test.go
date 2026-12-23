@@ -139,6 +139,35 @@ var _ = Describe("WorkerInstance under a namespace quota", func() {
 		expectRunning(r)
 	})
 
+	It("replaces only the copies whose Secret was edited during the wait", func() {
+		setQuota(ctx, namespace, jobs, "0")
+		r, _ := newTestReconciler(k8sClient)
+		expectWaiting(r)
+
+		unchanged, err := getSecret(ctx, namespace, expectedCopyName("w1", "secret2"))
+		Expect(err).ToNot(HaveOccurred())
+
+		instance := getInstance(ctx, namespace, "a")
+		instance.Spec.Secrets = embed(
+			corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "secret1"}, StringData: map[string]string{"k": "edited"}},
+			opaqueSecret("secret2", map[string]string{"k": "v2"}))
+		Expect(k8sClient.Update(ctx, instance)).To(Succeed())
+		expectWaiting(r)
+
+		replaced, err := getSecret(ctx, namespace, expectedCopyName("w1", "secret1"))
+		Expect(err).ToNot(HaveOccurred())
+		Expect(replaced.Data).To(HaveKeyWithValue("k", []byte("edited")))
+
+		// Edited stringData must compare equal to the stored data, or every retry would replace the copy
+		setQuota(ctx, namespace, jobs, "1")
+		expectRunning(r)
+		for name, uid := range map[string]types.UID{"secret1": replaced.UID, "secret2": unchanged.UID} {
+			secret, err := getSecret(ctx, namespace, expectedCopyName("w1", name))
+			Expect(err).ToNot(HaveOccurred())
+			Expect(secret.UID).To(Equal(uid))
+		}
+	})
+
 	It("deletes a waiting instance and its copies", func() {
 		setQuota(ctx, namespace, secrets, "1")
 		r, _ := newTestReconciler(k8sClient)
