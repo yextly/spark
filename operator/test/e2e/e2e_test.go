@@ -31,7 +31,7 @@ import (
 )
 
 // namespace where the project is deployed in
-const namespace = "spark-operator-system"
+const namespace = "spark"
 
 // serviceAccountName created for the project
 const serviceAccountName = "spark-operator-controller-manager"
@@ -154,18 +154,17 @@ var _ = Describe("Manager", Ordered, func() {
 				podOutput, err := utils.Run(cmd)
 				g.Expect(err).NotTo(HaveOccurred(), "Failed to retrieve controller-manager pod information")
 				podNames := utils.GetNonEmptyLines(podOutput)
-				g.Expect(podNames).To(HaveLen(1), "expected 1 controller pod running")
+				g.Expect(podNames).NotTo(BeEmpty(), "expected a running controller pod")
 				controllerPodName = podNames[0]
 				g.Expect(controllerPodName).To(ContainSubstring("controller-manager"))
 
-				// Validate the pod's status
-				cmd = exec.Command("kubectl", "get",
-					"pods", controllerPodName, "-o", "jsonpath={.status.phase}",
+				// Every replica must be available, not only the first one
+				cmd = exec.Command("kubectl", "rollout", "status",
+					"deployment/spark-operator-controller-manager", "--timeout=1s",
 					"-n", namespace,
 				)
-				output, err := utils.Run(cmd)
-				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(output).To(Equal("Running"), "Incorrect controller-manager pod status")
+				_, err = utils.Run(cmd)
+				g.Expect(err).NotTo(HaveOccurred(), "The controller-manager is not fully available")
 			}
 			Eventually(verifyControllerUp).Should(Succeed())
 		})
@@ -173,7 +172,7 @@ var _ = Describe("Manager", Ordered, func() {
 		It("should ensure the metrics endpoint is serving metrics", func() {
 			By("creating a ClusterRoleBinding for the service account to allow access to metrics")
 			cmd := exec.Command("kubectl", "create", "clusterrolebinding", metricsRoleBindingName,
-				"--clusterrole=operator-metrics-reader",
+				"--clusterrole=spark-operator-metrics-reader",
 				fmt.Sprintf("--serviceaccount=%s:%s", namespace, serviceAccountName),
 			)
 			_, err := utils.Run(cmd)
@@ -251,23 +250,70 @@ var _ = Describe("Manager", Ordered, func() {
 
 			By("getting the metrics by checking curl-metrics logs")
 			metricsOutput := getMetricsOutput()
-			Expect(metricsOutput).To(ContainSubstring(
-				"controller_runtime_reconcile_total",
-			))
+			// The service may answer from a standby replica, which has no reconcile metrics
+			Expect(metricsOutput).To(ContainSubstring("leader_election_master_status"))
+		})
+
+		It("should run the published samples and clean up after them", func() {
+			const workerNamespace = "e2e-samples"
+			createWorkerNamespace(workerNamespace)
+			applySample("compute_v1alpha1_workertemplate.yaml", workerNamespace)
+			applySample("compute_v1alpha1_workerinstance.yaml", workerNamespace)
+
+			By("waiting for the finished worker to remove itself")
+			Eventually(func(g Gomega) {
+				g.Expect(kubectl("get", "events", "-n", workerNamespace, "-o", "jsonpath={.items[*].reason}")).
+					To(And(ContainSubstring("WorkerReady"), ContainSubstring("Completed")))
+				expectNoWorkerResources(g, workerNamespace)
+			}).Should(Succeed())
+		})
+
+		It("should remove a running worker on deletion", func() {
+			const workerNamespace = "e2e-running"
+			createWorkerNamespace(workerNamespace)
+			applySample("compute_v1alpha1_workertemplate.yaml", workerNamespace)
+
+			By("replacing the sample command with one that keeps running")
+			kubectl("patch", "workertemplate", "workertemplate-sample", "-n", workerNamespace, "--type=json", "-p",
+				`[{"op":"replace","path":"/spec/jobTemplate/spec/template/spec/containers/0/command","value":["sleep","600"]}]`)
+			applySample("compute_v1alpha1_workerinstance.yaml", workerNamespace)
+
+			Eventually(func(g Gomega) {
+				g.Expect(kubectl("get", "pods", "-n", workerNamespace, "-o", "jsonpath={.items[*].status.phase}")).
+					To(Equal("Running"))
+			}).Should(Succeed())
+
+			kubectl("delete", "workerinstance", "workerinstance-sample", "-n", workerNamespace, "--timeout=2m")
+			expectNoWorkerResources(Default, workerNamespace)
 		})
 
 		// +kubebuilder:scaffold:e2e-webhooks-checks
-
-		// TODO: Customize the e2e test suite with scenarios specific to your project.
-		// Consider applying sample/CR(s) and check their status and/or verifying
-		// the reconciliation by using the metrics, i.e.:
-		// metricsOutput := getMetricsOutput()
-		// Expect(metricsOutput).To(ContainSubstring(
-		//    fmt.Sprintf(`controller_runtime_reconcile_total{controller="%s",result="success"} 1`,
-		//    strings.ToLower(<Kind>),
-		// ))
 	})
 })
+
+func kubectl(args ...string) string {
+	GinkgoHelper()
+	output, err := utils.Run(exec.Command("kubectl", args...))
+	Expect(err).NotTo(HaveOccurred())
+
+	return output
+}
+
+func createWorkerNamespace(name string) {
+	GinkgoHelper()
+	kubectl("create", "ns", name)
+	DeferCleanup(func() { kubectl("delete", "ns", name, "--timeout=2m") })
+}
+
+func applySample(file string, namespace string) {
+	GinkgoHelper()
+	kubectl("apply", "-n", namespace, "-f", filepath.Join("config", "samples", file))
+}
+
+func expectNoWorkerResources(g Gomega, namespace string) {
+	GinkgoHelper()
+	g.Expect(kubectl("get", "workerinstances,jobs,pods,secrets", "-n", namespace, "-o", "name")).To(BeEmpty())
+}
 
 // serviceAccountToken returns a token for the specified service account in the given namespace.
 // It uses the Kubernetes TokenRequest API to generate a token by directly sending a request
