@@ -68,6 +68,9 @@ const (
 	blockedConditionType          = "Blocked"
 	secretReferencesConditionType = "SecretReferences"
 
+	jobSpecInvalidReason    = "JobSpecInvalid"
+	secretSpecInvalidReason = "SecretSpecInvalid"
+
 	// A blocked instance is not woken up by the watches (Job events map to the owning instance), so it polls.
 	blockedRequeueInterval     = 30 * time.Second
 	jobDeletionRequeueInterval = 5 * time.Second
@@ -215,7 +218,7 @@ func (r *WorkerInstanceReconciler) reconcileCreate(ctx context.Context, logger *
 		if isPersistentError(err) {
 			// The copies are kept for inspection; the deletion path removes them
 			return r.fail(ctx, logger, instance, template, &requestError{
-				reason:     "JobSpecInvalid",
+				reason:     jobSpecInvalidReason,
 				message:    fmt.Sprintf("The job specification of template %q is invalid: %v", template.Name, err),
 				onTemplate: true,
 			})
@@ -552,7 +555,7 @@ func validateRequest(template *computev1alpha1.WorkerTemplate, instance *compute
 
 	if err := json.Unmarshal(template.Spec.JobTemplate.Raw, &blueprint); err != nil {
 		return nil, &requestError{
-			reason:     "JobSpecInvalid",
+			reason:     jobSpecInvalidReason,
 			message:    fmt.Sprintf("Cannot decode the jobTemplate of template %q: %v", template.Name, err),
 			onTemplate: true,
 		}
@@ -560,7 +563,7 @@ func validateRequest(template *computev1alpha1.WorkerTemplate, instance *compute
 
 	if !naivelyValidateJob(&blueprint) {
 		return nil, &requestError{
-			reason:     "JobSpecInvalid",
+			reason:     jobSpecInvalidReason,
 			message:    fmt.Sprintf("The jobTemplate of template %q has no containers", template.Name),
 			onTemplate: true,
 		}
@@ -594,7 +597,7 @@ func validateRequest(template *computev1alpha1.WorkerTemplate, instance *compute
 
 		if _, ok := request.copyNames[secret.Name]; ok {
 			return nil, &requestError{
-				reason:  "SecretSpecInvalid",
+				reason:  secretSpecInvalidReason,
 				message: fmt.Sprintf("secrets[%d] (%s): duplicated name", i, secret.Name),
 			}
 		}
@@ -655,7 +658,7 @@ func decodeSecret(index int, data runtime.RawExtension) (*corev1.Secret, *reques
 
 	if err := json.Unmarshal(data.Raw, secret); err != nil {
 		return nil, &requestError{
-			reason:  "SecretSpecInvalid",
+			reason:  secretSpecInvalidReason,
 			message: fmt.Sprintf("secrets[%d]: not a valid Secret object", index),
 		}
 	}
@@ -670,7 +673,7 @@ func decodeSecret(index int, data runtime.RawExtension) (*corev1.Secret, *reques
 func validateSecretEntry(index int, secret *corev1.Secret) *requestError {
 	invalid := func(format string, args ...any) *requestError {
 		return &requestError{
-			reason:  "SecretSpecInvalid",
+			reason:  secretSpecInvalidReason,
 			message: fmt.Sprintf(format, args...),
 		}
 	}

@@ -110,7 +110,6 @@ jobs:
         working-directory: operator
         run: |
           go mod tidy
-          go mod vendor
       
       # -------------------------------
       # Prepare environment
